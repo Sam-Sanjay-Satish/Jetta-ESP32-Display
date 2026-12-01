@@ -161,17 +161,17 @@ static void test_no_levels_for_rpm(void)
 
 static void test_view_remembers_level(void)
 {
-    // 705 C -> WARN; then 695 C (inside the band) stays WARN on screen.
-    uint8_t hot[] = { 0x61, 0x63, 0x01, 0x73, 0x24, 0x05, 0x46, 0xC8, 0x25, 0, 0, 0x25, 0, 0 }; // 70*(200-100)=7000 -> 700
+    // EGT warns at 800 C (Sam 2026-11-28, the line on the screen); 790 C (inside the band) stays WARN.
+    uint8_t hot[] = { 0x61, 0x63, 0x01, 0x73, 0x24, 0x05, 0x64, 0xB4, 0x25, 0, 0, 0x25, 0, 0 }; // 100*(180-100)=8000 -> 800
     jd_gauge_view_t g;
     jd_store_apply(&st, hot, sizeof hot, 0);
     jd_view_gauge(&vw, &st, JD_SIG_EGT, 0, &g);
-    TEST_ASSERT_EQUAL_STRING("700", g.text);
+    TEST_ASSERT_EQUAL_STRING("800", g.text);
     TEST_ASSERT_EQUAL(JD_LEVEL_WARN, g.level);
-    hot[7] = 0xC7; // 70*99 = 6930 -> 693
+    hot[7] = 0xB3; // 100*79 = 7900 -> 790
     jd_store_apply(&st, hot, sizeof hot, 10);
     jd_view_gauge(&vw, &st, JD_SIG_EGT, 10, &g);
-    TEST_ASSERT_EQUAL_STRING("693", g.text);
+    TEST_ASSERT_EQUAL_STRING("790", g.text);
     TEST_ASSERT_EQUAL(JD_LEVEL_WARN, g.level);
 }
 

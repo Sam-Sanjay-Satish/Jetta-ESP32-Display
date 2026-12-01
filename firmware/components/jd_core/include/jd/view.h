@@ -17,8 +17,8 @@ typedef struct {
 } jd_thresholds_t;
 
 // PLACEHOLDERS: Sam to confirm sensible limits for the CJAA before relying on them.
-#define JD_EGT_WARN_C      700
-#define JD_EGT_CRIT_C      800
+#define JD_EGT_WARN_C      800  // Sam 2026-11-28: the line on the EGT bar
+#define JD_EGT_CRIT_C      850
 #define JD_COOLANT_WARN_C  110
 #define JD_COOLANT_CRIT_C  118
 #define JD_OIL_WARN_C      130

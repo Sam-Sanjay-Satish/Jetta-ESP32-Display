@@ -54,7 +54,6 @@
 #define EGT_BAR_H   16
 #define EGT_MIN     100
 #define EGT_MAX     900
-#define EGT_LINE_C  800  // Sam 2026-11-25
 // Boost is gauge pressure in mbar (0 = no boost; jd_view_number subtracts the atmosphere).
 #define BOOST_MIN   -100
 #define BOOST_MAX   1700
@@ -199,10 +198,11 @@ static void build_egt(lv_obj_t *scr)
     lv_obj_set_style_bg_opa(g_egt.bar, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(g_egt.bar, COL_FAINT, LV_PART_INDICATOR);
 
-    // The 800 C line: a short amber mark across the bar, like the warning marks on the other bars.
+    // Warning level (800 C, Sam): a short amber mark across the bar, like on the other bars.
     lv_obj_t *m = lv_obj_create(box);
     lv_obj_remove_style_all(m);
-    lv_obj_set_pos(m, EGT_BAR_X + (EGT_LINE_C - EGT_MIN) * EGT_BAR_W / (EGT_MAX - EGT_MIN) - 1, by - 4);
+    int warn = jd_view_thresholds(JD_SIG_EGT)->warn;
+    lv_obj_set_pos(m, EGT_BAR_X + (warn - EGT_MIN) * EGT_BAR_W / (EGT_MAX - EGT_MIN) - 1, by - 4);
     lv_obj_set_size(m, 2, EGT_BAR_H + 8);
     lv_obj_set_style_bg_color(m, COL_WARN, 0);
     lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);

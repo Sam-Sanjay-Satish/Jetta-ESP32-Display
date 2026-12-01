@@ -15,6 +15,7 @@
 #include "jd/guard.h"
 #include "sdkconfig.h"
 #include "sysmon.h"
+#include <stdio.h>
 #include "ui.h"
 
 static const char *TAG = "app";
@@ -44,6 +45,39 @@ static bool          s_can_ok;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+// Passive debugging: which CAN IDs are on the bus (logged with the status line), and every
+// TP 2.0 channel setup frame (0x200-0x2FF), which names the IDs a tester and module agreed on.
+#define ID_SLOTS 16
+static struct { uint32_t id, n; } s_ids[ID_SLOTS];
+static uint32_t s_ids_other;
+
+static uint32_t s_dumped;
+
+static void id_tally(const jd_frame_t *f)
+{
+    if ((f->id >= 0x200 && f->id <= 0x2FF) || ((f->id == 0x300 || f->id == 0x740) && s_dumped++ < 40)) {
+        char hex[3 * 8 + 1] = { 0 };
+        for (int i = 0; i < f->len && i < 8; i++) snprintf(&hex[3 * i], 4, "%02X ", f->data[i]);
+        ESP_LOGI(TAG, "frame %03lX# %s", (unsigned long)f->id, hex);
+    }
+    for (int i = 0; i < ID_SLOTS; i++) {
+        if (s_ids[i].n && s_ids[i].id == f->id) { s_ids[i].n++; return; }
+        if (!s_ids[i].n) { s_ids[i].id = f->id; s_ids[i].n = 1; return; }
+    }
+    s_ids_other++;
+}
+
+static void id_log(void)
+{
+    char line[ID_SLOTS * 14 + 32];
+    int pos = 0;
+    for (int i = 0; i < ID_SLOTS && s_ids[i].n; i++)
+        pos += snprintf(&line[pos], sizeof line - pos, "%03lX:%lu ", (unsigned long)s_ids[i].id, (unsigned long)s_ids[i].n);
+    snprintf(&line[pos], sizeof line - pos, "other:%lu | sniffed msgs %lu", (unsigned long)s_ids_other,
+             (unsigned long)s_diag.sniff.messages);
+    ESP_LOGI(TAG, "ids %s", line);
+}
+
 // Belt and braces: refuse to run if the allowlist would pass an obviously forbidden frame.
 static void guard_self_test(void)
 {
@@ -69,7 +103,7 @@ static void diag_task(void *arg)
     jd_frame_t f;
     for (;;) {
         if (xQueueReceive(s_rxq, &f, pdMS_TO_TICKS(TICK_MS)) == pdTRUE) {
-            do jd_diag_on_frame(&s_diag, &f, now_ms());
+            do { id_tally(&f); jd_diag_on_frame(&s_diag, &f, now_ms()); }
             while (xQueueReceive(s_rxq, &f, 0) == pdTRUE);
         }
         uint32_t now = now_ms();
@@ -111,6 +145,7 @@ static void diag_task(void *arg)
                      (unsigned long)st.rx_missed, (unsigned long)s_diag.replies, (unsigned long)s_gate.sent,
                      (unsigned long)(s_gate.refused_guard + s_gate.refused_halted + s_gate.hw_failed),
                      (unsigned long)st.tx_errors, (unsigned long)st.rx_errors, (unsigned long)st.bus_errors);
+            id_log();
         }
     }
 }
