@@ -5,6 +5,23 @@ void jd_sniff_init(jd_sniff_t *s)
 {
     memset(s, 0, sizeof *s);
     jd_isotp_rx_reset(&s->obd);
+    s->setup_addr = -1;
+    s->module = JD_MOD_ENGINE;
+}
+
+// TP 2.0 channel setup: tester 200#[addr] C0 ..., module 2[addr]#00 D0 ... when it accepts.
+static void track_setup(jd_sniff_t *s, const jd_frame_t *f)
+{
+    if (f->id == 0x200 && f->len >= 2 && f->data[1] == 0xC0) {
+        s->setup_addr = f->data[0];
+        return;
+    }
+    if (s->setup_addr >= 0 && f->id == 0x200 + s->setup_addr && f->len >= 2 && f->data[0] == 0x00 &&
+        f->data[1] == 0xD0) {
+        s->module = s->setup_addr == 0x01 ? JD_MOD_ENGINE : s->setup_addr == 0x02 ? JD_MOD_DSG : JD_MOD_OTHER;
+        s->setup_addr = -1;
+        s->active = false; // a new channel: drop any half message
+    }
 }
 
 static bool tp20_feed(jd_sniff_t *s, const jd_frame_t *f, const uint8_t **msg, size_t *len)
@@ -42,6 +59,7 @@ static bool tp20_feed(jd_sniff_t *s, const jd_frame_t *f, const uint8_t **msg, s
 bool jd_sniff_feed(jd_sniff_t *s, const jd_frame_t *f, const uint8_t **msg, size_t *len)
 {
     s->frames++;
+    track_setup(s, f);
     bool done = false;
     if (f->id == JD_SNIFF_OBD_RX_ID) {
         if (jd_isotp_rx_feed(&s->obd, f->data, f->len) == JD_ISOTP_RX_COMPLETE) {

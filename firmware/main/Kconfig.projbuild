@@ -6,7 +6,7 @@ menu "Jetta display"
         help
             PASSIVE: listen only and decode another tester's traffic (phase 2).
             OBD: poll OBD-II mode 01 on 7E0 (phase 3 demo route).
-            TP20: poll KWP group 099 over VW TP 2.0.
+            TP20: poll KWP groups over VW TP 2.0 (engine 011/099/007; DSG 008/002/019 if enabled).
             OBD and TP20 transmit ONLY if JD_CAN_TX_ENABLE is also set.
 
         config JD_MODE_PASSIVE
@@ -14,8 +14,17 @@ menu "Jetta display"
         config JD_MODE_OBD
             bool "OBD-II mode 01 (7E0)"
         config JD_MODE_TP20
-            bool "TP 2.0 group 099"
+            bool "TP 2.0 measuring blocks"
     endchoice
+
+    config JD_DSG_ENABLE
+        bool "Also read the DSG (gear, lever, clutch oil temperature)"
+        depends on JD_MODE_TP20
+        default y
+        help
+            Opens a second TP 2.0 channel to the DSG (address 02, tester 760, replies asked on 301)
+            and polls groups 008 / 002 / 019 (2.7 requests/s more). Approved by Sam 2026-12-07.
+            Turn off to test the engine channel on its own first.
 
     config JD_CAN_TX_ENABLE
         bool "Allow CAN transmit (HARD RULE 7: only after listen-only is proven on the car)"

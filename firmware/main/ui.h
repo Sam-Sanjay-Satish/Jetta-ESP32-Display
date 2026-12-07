@@ -6,7 +6,8 @@
 
 typedef struct {
     jd_store_t       store;
-    jd_link_t        link;
+    jd_link_t        link;      // the engine
+    jd_link_t        dsg_link;  // LISTEN when the DSG isn't polled
     jd_mode_t        mode;
     bool             tx_enabled;
     bool             can_ok;

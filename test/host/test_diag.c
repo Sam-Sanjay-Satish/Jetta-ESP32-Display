@@ -20,6 +20,11 @@ static struct {
     int        setups, keepalives;
     bool       drop_channel_once;
     bool       refuse_ident;
+    // DSG (address 02): answers on 202 / 301 (tester 760) when present
+    bool       dsg;
+    bool       dsg_insists_on_300;
+    uint8_t    dsg_seq;
+    int        dsg_setups, dsg_reads[256];
 } bus;
 
 static jd_txgate_t gate;
@@ -32,13 +37,15 @@ static void reply(uint16_t id, const char *hex)
     bus.pending[bus.pending_count++] = F(id, hex);
 }
 
-static void tp_data(const char *fmt_after_seq, uint8_t op)
+static void tp_data_on(uint16_t id, uint8_t *seq, const char *fmt_after_seq, uint8_t op)
 {
     char hex[40];
-    snprintf(hex, sizeof hex, "%X%X %s", op, bus.eng_seq, fmt_after_seq);
-    bus.eng_seq = (bus.eng_seq + 1) & 0x0F;
-    reply(0x300, hex);
+    snprintf(hex, sizeof hex, "%X%X %s", op, *seq, fmt_after_seq);
+    *seq = (*seq + 1) & 0x0F;
+    reply(id, hex);
 }
+
+static void tp_data(const char *fmt_after_seq, uint8_t op) { tp_data_on(0x300, &bus.eng_seq, fmt_after_seq, op); }
 
 static void fake_obd(const jd_frame_t *f)
 {
@@ -53,7 +60,7 @@ static void fake_obd(const jd_frame_t *f)
 
 static void fake_tp20(const jd_frame_t *f)
 {
-    if (f->id == 0x200) { bus.setups++; bus.eng_seq = 0; reply(0x201, "00 D0 00 03 40 07 01"); return; }
+    if (f->id == 0x200 && f->data[0] == 0x01) { bus.setups++; bus.eng_seq = 0; reply(0x201, "00 D0 00 03 40 07 01"); return; }
     if (f->id != 0x740 || f->len == 0) return;
     uint8_t b0 = f->data[0];
     if (b0 == 0xA0) { reply(0x300, "A1 0F 8A FF 4A FF"); return; }
@@ -90,6 +97,44 @@ static void fake_tp20(const jd_frame_t *f)
     }
 }
 
+// The DSG as captured on 2026-12-07 (there on 300 for VCDS; here on 301, as we ask).
+static void fake_dsg(const jd_frame_t *f)
+{
+    if (!bus.dsg) return;
+    if (f->id == 0x200 && f->data[0] == 0x02) {
+        bus.dsg_setups++;
+        bus.dsg_seq = 0;
+        reply(0x202, bus.dsg_insists_on_300 ? "00 D0 00 03 60 07 01" : "00 D0 01 03 60 07 01");
+        return;
+    }
+    if (f->id != 0x760 || f->len == 0) return;
+    uint8_t b0 = f->data[0];
+    if (b0 == 0xA0 || b0 == 0xA3) { reply(0x301, "A1 0F CA FF 54 FF"); return; }
+    if (b0 == 0xA8) { reply(0x301, "A8"); return; }
+    if ((b0 >> 4) != 0x1 || f->len != 5) return;
+    char ack[4];
+    snprintf(ack, sizeof ack, "B%X", (b0 + 1) & 0x0F);
+    reply(0x301, ack);
+    uint8_t sid = f->data[3], grp = f->data[4];
+    if (sid == 0x10) { tp_data_on(0x301, &bus.dsg_seq, "00 02 50 89", 0x1); return; }
+    if (sid == 0x1A) { tp_data_on(0x301, &bus.dsg_seq, "00 03 7F 1A 11", 0x1); return; }
+    if (sid != 0x21) return;
+    bus.dsg_reads[grp]++;
+    if (grp == 0x02) { // lever " D"
+        tp_data_on(0x301, &bus.dsg_seq, "00 0E 61 02 11 20", 0x2);
+        tp_data_on(0x301, &bus.dsg_seq, "44 11 20 44 10 FF 00", 0x2);
+        tp_data_on(0x301, &bus.dsg_seq, "11 20 44", 0x1);
+    } else if (grp == 0x08) { // 4th gear
+        tp_data_on(0x301, &bus.dsg_seq, "00 0E 61 08 01 A0", 0x2);
+        tp_data_on(0x301, &bus.dsg_seq, "3C 01 A0 2D 01 A0 3C", 0x2);
+        tp_data_on(0x301, &bus.dsg_seq, "01 50 20", 0x1);
+    } else if (grp == 0x13) { // fluid 68, module 67, clutch oil 70
+        tp_data_on(0x301, &bus.dsg_seq, "00 0E 61 13 1A 00", 0x2);
+        tp_data_on(0x301, &bus.dsg_seq, "44 1A 00 43 1A 00 46", 0x2);
+        tp_data_on(0x301, &bus.dsg_seq, "25 00 05", 0x1);
+    }
+}
+
 static bool hw_send(void *ctx, const jd_frame_t *f)
 {
     (void)ctx;
@@ -98,6 +143,7 @@ static bool hw_send(void *ctx, const jd_frame_t *f)
     bus.sent_count++;
     if (bus.kind == ECU_OBD) fake_obd(f);
     if (bus.kind == ECU_TP20) fake_tp20(f);
+    fake_dsg(f);
     return true;
 }
 
@@ -300,7 +346,7 @@ static void test_tp20_long_run_stays_up(void)
     start(ECU_TP20, JD_MODE_TP20, true);
     run(120000);
     TEST_ASSERT_EQUAL(1, bus.setups);            // one channel the whole time
-    TEST_ASSERT_TRUE(jd_tp20_is_open(&d.tp));
+    TEST_ASSERT_TRUE(jd_tp20_is_open(&d.eng.tp));
     TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_BOOST_ACT, now));
     TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_COOLANT, now));
     TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_EGT, now));
@@ -338,6 +384,129 @@ static void test_tp20_reconnects_after_engine_closes(void)
     TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_BOOST_ACT, now));
 }
 
+// ---------------------------------------------------------------- DSG (Sam approved 2026-12-07)
+
+static void start_with_dsg(ecu_kind_t engine)
+{
+    start(engine, JD_MODE_TP20, true);
+    bus.dsg = true;
+    jd_diag_enable_dsg(&d, now);
+}
+
+static void test_dsg_gear_and_temperature(void)
+{
+    start_with_dsg(ECU_TP20);
+    run(4000);
+    TEST_ASSERT_EQUAL(1, bus.setups);
+    TEST_ASSERT_EQUAL(1, bus.dsg_setups);
+    TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_GEAR, now));
+    TEST_ASSERT_EQUAL(4, jd_store_get(&d.store, JD_SIG_GEAR, now)->value.value);
+    TEST_ASSERT_EQUAL(70, jd_store_get(&d.store, JD_SIG_DSG_TEMP, now)->value.value);
+    TEST_ASSERT_EQUAL((' ' << 8) | 'D', jd_store_get(&d.store, JD_SIG_SELECTOR, now)->value.value);
+    TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_BOOST_ACT, now)); // the engine too
+    TEST_ASSERT_EQUAL(JD_LINK_OK, jd_diag_link(&d, now));
+    TEST_ASSERT_EQUAL(JD_LINK_OK, jd_diag_dsg_link(&d, now));
+    TEST_ASSERT_EQUAL(JD_HALT_NONE, gate.halt);
+}
+
+static void test_dsg_opens_like_vcds_without_the_routine(void)
+{
+    start_with_dsg(ECU_TP20);
+    run(3000);
+    // 10 89, 1A 9B (refused here, ignored), then group reads. Never 31 B8 (the guard checks too).
+    const char *expect[] = { "10 89", "1A 9B" };
+    int k = 0;
+    for (int i = 0; i < bus.sent_count && k < 2; i++) {
+        const jd_frame_t *f = &bus.sent[i];
+        if (f->id != 0x760 || f->len < 5 || (f->data[0] >> 4) != 0x1) continue;
+        uint8_t want[2];
+        hex_bytes(expect[k], want, 2);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(want, &f->data[3], 2);
+        k++;
+    }
+    TEST_ASSERT_EQUAL(2, k);
+}
+
+static void test_dsg_request_rate_is_gentle(void)
+{
+    // Rule 4. DSG: 008 every 500 ms (gear), 002 every 2 s (lever), 019 every 5 s (temperature)
+    // = 2.7/s planned, the same as the engine: 5.4/s in all (VCDS polls ~7/s).
+    start_with_dsg(ECU_TP20);
+    run(5000);
+    int before = 0, eng_before = 0;
+    for (int g = 0; g < 256; g++) { before += bus.dsg_reads[g]; eng_before += bus.group_reads[g]; }
+    int gear_before = bus.dsg_reads[0x08];
+    run(60000);
+    int reads = -before, eng = -eng_before;
+    for (int g = 0; g < 256; g++) { reads += bus.dsg_reads[g]; eng += bus.group_reads[g]; }
+    TEST_ASSERT_TRUE(reads <= 162 + 2);
+    TEST_ASSERT_TRUE(reads >= 140);
+    TEST_ASSERT_TRUE(eng <= 162 + 2);  // the engine's own rate is unchanged
+    TEST_ASSERT_TRUE(eng >= 140);
+    TEST_ASSERT_TRUE(bus.dsg_reads[0x08] - gear_before >= 60 * 18 / 10); // gear: ~1.9 reads/s
+}
+
+static void test_dsg_absent_leaves_the_engine_alone(void)
+{
+    start(ECU_TP20, JD_MODE_TP20, true);
+    jd_diag_enable_dsg(&d, now); // bus.dsg false: nothing answers address 02
+    run(60000);
+    TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_BOOST_ACT, now));
+    TEST_ASSERT_EQUAL(1, bus.setups);
+    int dsg_setups = count_sent(0x200, 0x02, 0xFF);
+    TEST_ASSERT_TRUE(dsg_setups <= 3 + 60000 / (JD_DIAG_REOPEN_MAX_MS + JD_TP20_SETUP_TIMEOUT) + 1);
+    TEST_ASSERT_EQUAL(0, count_sent(0x760, 0x00, 0x00)); // never a frame on the channel itself
+    TEST_ASSERT_EQUAL(JD_LINK_OK, jd_diag_link(&d, now));
+    TEST_ASSERT_EQUAL(JD_LINK_NO_ECU, jd_diag_dsg_link(&d, now));
+}
+
+static void test_dsg_insisting_on_300_is_never_used(void)
+{
+    start_with_dsg(ECU_TP20);
+    bus.dsg_insists_on_300 = true;
+    run(20000);
+    TEST_ASSERT_EQUAL(0, count_sent(0x760, 0x00, 0x00));
+    TEST_ASSERT_NULL(jd_store_get(&d.store, JD_SIG_GEAR, now));
+    TEST_ASSERT_NOT_NULL(jd_store_get(&d.store, JD_SIG_BOOST_ACT, now));
+    TEST_ASSERT_EQUAL(JD_HALT_NONE, gate.halt);
+}
+
+static void test_dsg_off_unless_enabled(void)
+{
+    start(ECU_TP20, JD_MODE_TP20, true);
+    bus.dsg = true;
+    run(10000);
+    TEST_ASSERT_EQUAL(0, count_sent(0x200, 0x02, 0xFF));
+    TEST_ASSERT_EQUAL(0, count_sent(0x760, 0x00, 0x00));
+    TEST_ASSERT_EQUAL(JD_LINK_LISTEN, jd_diag_dsg_link(&d, now));
+}
+
+static void test_dsg_listen_only_build_sends_nothing(void)
+{
+    start(ECU_TP20, JD_MODE_TP20, false);
+    bus.dsg = true;
+    jd_diag_enable_dsg(&d, now);
+    run(10000);
+    TEST_ASSERT_EQUAL(0, bus.sent_count);
+}
+
+static void test_passive_decodes_vcds_reading_the_dsg(void)
+{
+    start(ECU_SILENT, JD_MODE_PASSIVE, false);
+    const char *frames[][2] = {
+        { "200", "02 C0 00 10 00 03 01" }, { "202", "00 D0 00 03 60 07 01" },
+        { "760", "12 00 02 21 13" }, { "300", "BB" },
+        { "300", "2D 00 0E 61 13 1A 00" }, { "300", "2E 44 1A 00 43 1A 00 46" }, { "300", "1F 25 00 05" },
+        { "760", "B0" },
+    };
+    for (size_t i = 0; i < sizeof frames / sizeof frames[0]; i++) {
+        jd_frame_t f = F((uint16_t)strtoul(frames[i][0], NULL, 16), frames[i][1]);
+        jd_diag_on_frame(&d, &f, now);
+    }
+    TEST_ASSERT_EQUAL(0, bus.sent_count);
+    TEST_ASSERT_EQUAL(70, d.store.r[JD_SIG_DSG_TEMP].value.value);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -355,5 +524,13 @@ int main(void)
     RUN_TEST(test_tp20_long_run_stays_up);
     RUN_TEST(test_tp20_engine_off_retries_slowly);
     RUN_TEST(test_tp20_reconnects_after_engine_closes);
+    RUN_TEST(test_dsg_gear_and_temperature);
+    RUN_TEST(test_dsg_opens_like_vcds_without_the_routine);
+    RUN_TEST(test_dsg_request_rate_is_gentle);
+    RUN_TEST(test_dsg_absent_leaves_the_engine_alone);
+    RUN_TEST(test_dsg_insisting_on_300_is_never_used);
+    RUN_TEST(test_dsg_off_unless_enabled);
+    RUN_TEST(test_dsg_listen_only_build_sends_nothing);
+    RUN_TEST(test_passive_decodes_vcds_reading_the_dsg);
     return UNITY_END();
 }

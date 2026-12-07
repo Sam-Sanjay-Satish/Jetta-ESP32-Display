@@ -196,6 +196,34 @@ static void test_pcode_letters(void)
     jd_dtc_pcode(0xC155, p); TEST_ASSERT_EQUAL_STRING("U0155", p);
 }
 
+// ---- DSG (02E / DQ250), 2026-12-07 capture ----
+
+static void test_formula_1a_temperature(void)
+{
+    // Group 019: fluid, control module, clutch oil. Read as degrees C = b - a (a was always 0
+    // on this car); the values rose 46 -> 71 C over two drives. Not checked against VCDS's
+    // own numbers (no CSV), so the formula is UNCONFIRMED.
+    jd_value_t v = jd_kwp_decode(0x1A, 0x00, 0x46);
+    TEST_ASSERT_TRUE(v.valid);
+    TEST_ASSERT_EQUAL(70, v.value);
+    TEST_ASSERT_EQUAL(0, v.decimals);
+    TEST_ASSERT_EQUAL(JD_UNIT_C, v.unit);
+    TEST_ASSERT_EQUAL(-10, jd_kwp_decode(0x1A, 0x0A, 0x00).value); // below zero
+}
+
+static void test_formula_11_text(void)
+{
+    // Group 002 lever position: two ASCII characters.
+    char t[3];
+    TEST_ASSERT_TRUE(jd_kwp_text(0x11, 0x20, 0x44, t));
+    TEST_ASSERT_EQUAL_STRING(" D", t);
+    TEST_ASSERT_TRUE(jd_kwp_text(0x11, 0x54, 0x54, t));
+    TEST_ASSERT_EQUAL_STRING("TT", t);
+    TEST_ASSERT_FALSE(jd_kwp_text(0x01, 0x20, 0x44, t));  // not a text formula
+    TEST_ASSERT_FALSE(jd_kwp_text(0x11, 0x00, 0x44, t));  // not printable
+    TEST_ASSERT_FALSE(jd_kwp_decode(0x11, 0x20, 0x44).valid); // and never a number
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -213,5 +241,7 @@ int main(void)
     RUN_TEST(test_dtc_list_from_capture);
     RUN_TEST(test_dtc_list_checks);
     RUN_TEST(test_pcode_letters);
+    RUN_TEST(test_formula_1a_temperature);
+    RUN_TEST(test_formula_11_text);
     return UNITY_END();
 }

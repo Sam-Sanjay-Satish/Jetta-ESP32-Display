@@ -517,6 +517,86 @@ static void test_all_frames_pass_guard(void)
     jd_tp20_close(&t, now);
 }
 
+// ---------------------------------------------------------------- DSG channel (2026-12-07)
+
+static void dsg(const char *hex) { jd_frame_t f = F(0x301, hex); jd_tp20_on_frame(&t, &f, now); }
+
+static void open_dsg(void)
+{
+    jd_tp20_init(&t, guarded_send, &txl);
+    jd_tp20_set_target(&t, JD_TP20_DSG_ADDR, JD_TP20_DSG_TX_ID, JD_TP20_DSG_RX_ID);
+    TEST_ASSERT_EQUAL(JD_OK, jd_tp20_open(&t, now));
+    // We ask the DSG to answer on 301, so its replies can't mix with the engine's on 300.
+    ASSERT_SENT(&txl, 0, 0x200, "02 C0 00 10 01 03 01");
+    now = 1;
+    jd_frame_t setup = F(0x202, "00 D0 01 03 60 07 01");
+    jd_tp20_on_frame(&t, &setup, now);
+    ASSERT_SENT(&txl, 1, 0x760, "A0 0F 8A FF 32 FF");
+    now = 2;
+    dsg("A1 0F CA FF 54 FF"); // as the DSG answered VCDS: T1 1000 ms
+    TEST_ASSERT_TRUE(jd_tp20_is_open(&t));
+}
+
+static void test_dsg_channel_reads_a_group(void)
+{
+    open_dsg();
+    TEST_ASSERT_EQUAL(1000, t.ack_timeout);
+    TEST_ASSERT_EQUAL(JD_OK, jd_tp20_request(&t, (const uint8_t[]){ 0x21, 0x13 }, 2, now));
+    tick(JD_TP20_REQUEST_GAP);
+    ASSERT_SENT(&txl, 2, 0x760, "10 00 02 21 13");
+    dsg("B1");
+    // As captured (2026-12-07), on 300 there; on 301 here.
+    dsg("20 00 0E 61 13 1A 00");
+    dsg("21 2E 1A 00 2B 1A 00");
+    dsg("12 2E 25 00 05");
+    TEST_ASSERT_EQUAL(JD_REQ_DONE, t.req_state);
+    ASSERT_SENT(&txl, 3, 0x760, "B3");
+    size_t n;
+    const uint8_t *r = jd_tp20_response(&t, &n);
+    TEST_ASSERT_EQUAL(14, n);
+    TEST_ASSERT_EQUAL_HEX8(0x13, r[1]);
+}
+
+static void test_dsg_channel_ignores_the_engines_frames(void)
+{
+    open_dsg();
+    jd_tp20_request(&t, (const uint8_t[]){ 0x21, 0x08 }, 2, now);
+    tick(JD_TP20_REQUEST_GAP);
+    eng("B1");                                   // on 300: someone else's channel
+    TEST_ASSERT_EQUAL(JD_TP20_REQ_WAIT_ACK, t.phase);
+    eng("A8");
+    TEST_ASSERT_TRUE(jd_tp20_is_open(&t));
+}
+
+static void test_dsg_refusing_our_reply_id_closes_quietly(void)
+{
+    // If the DSG insists on 300 (what VCDS asked for), we don't use the channel: it would
+    // collide with the engine's. Nothing more is sent (it never opened, so no A8 either).
+    jd_tp20_init(&t, guarded_send, &txl);
+    jd_tp20_set_target(&t, JD_TP20_DSG_ADDR, JD_TP20_DSG_TX_ID, JD_TP20_DSG_RX_ID);
+    jd_tp20_open(&t, now);
+    jd_frame_t setup = F(0x202, "00 D0 00 03 60 07 01");
+    jd_tp20_on_frame(&t, &setup, now);
+    TEST_ASSERT_EQUAL(JD_TP20_CLOSED, t.state);
+    TEST_ASSERT_EQUAL(1, txl.count);
+}
+
+static void test_dsg_target_survives_reopen(void)
+{
+    open_dsg();
+    jd_tp20_close(&t, now);
+    ASSERT_SENT(&txl, 2, 0x760, "A8");
+    jd_tp20_open(&t, now);
+    ASSERT_SENT(&txl, 3, 0x200, "02 C0 00 10 01 03 01");
+}
+
+static void test_dsg_channel_test_answered_on_760(void)
+{
+    open_dsg();
+    dsg("A3");
+    ASSERT_SENT(&txl, 2, 0x760, "A1 0F 8A FF 32 FF");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -561,5 +641,10 @@ int main(void)
     RUN_TEST(test_close_sends_a8);
     RUN_TEST(test_reopen_after_close);
     RUN_TEST(test_all_frames_pass_guard);
+    RUN_TEST(test_dsg_channel_reads_a_group);
+    RUN_TEST(test_dsg_channel_ignores_the_engines_frames);
+    RUN_TEST(test_dsg_refusing_our_reply_id_closes_quietly);
+    RUN_TEST(test_dsg_target_survives_reopen);
+    RUN_TEST(test_dsg_channel_test_answered_on_760);
     return UNITY_END();
 }

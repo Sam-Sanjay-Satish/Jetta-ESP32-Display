@@ -55,7 +55,8 @@ static uint32_t s_dumped;
 
 static void id_tally(const jd_frame_t *f)
 {
-    if ((f->id >= 0x200 && f->id <= 0x2FF) || ((f->id == 0x300 || f->id == 0x740) && s_dumped++ < 40)) {
+    bool tp20 = f->id == 0x300 || f->id == 0x301 || f->id == 0x740 || f->id == 0x760;
+    if ((f->id >= 0x200 && f->id <= 0x2FF) || (tp20 && s_dumped++ < 40)) {
         char hex[3 * 8 + 1] = { 0 };
         for (int i = 0; i < f->len && i < 8; i++) snprintf(&hex[3 * i], 4, "%02X ", f->data[i]);
         ESP_LOGI(TAG, "frame %03lX# %s", (unsigned long)f->id, hex);
@@ -86,6 +87,8 @@ static void guard_self_test(void)
         jd_frame(0x7DF, (const uint8_t[]){ 0x02, 0x01, 0x05, 0, 0, 0, 0, 0 }, 8),       // functional
         jd_frame(0x740, (const uint8_t[]){ 0x10, 0x00, 0x03, 0x14, 0xFF, 0x00 }, 6),    // KWP clear DTCs
         jd_frame(0x740, (const uint8_t[]){ 0x10, 0x00, 0x02, 0x27, 0x01 }, 5),          // security access
+        jd_frame(0x760, (const uint8_t[]){ 0x10, 0x00, 0x04, 0x31, 0xB8, 0x00, 0x00 }, 7), // DSG: VCDS's routine
+        jd_frame(0x760, (const uint8_t[]){ 0x10, 0x00, 0x03, 0x14, 0xFF, 0x00 }, 6),    // DSG: clear DTCs
     };
     for (size_t i = 0; i < sizeof forbidden / sizeof forbidden[0]; i++) {
         if (jd_guard_check(&forbidden[i])) {
@@ -126,8 +129,9 @@ static void diag_task(void *arg)
                      (unsigned long)bus.tx_errors, (unsigned long)bus.rx_errors);
         }
         jd_link_t link = jd_diag_link(&s_diag, now);
+        jd_link_t dsg_link = jd_diag_dsg_link(&s_diag, now);
         ui_snapshot_t snap = {
-            .store = s_diag.store, .link = link, .mode = MODE, .tx_enabled = s_gate.tx_enabled,
+            .store = s_diag.store, .link = link, .dsg_link = dsg_link, .mode = MODE, .tx_enabled = s_gate.tx_enabled,
             .can_ok = s_can_ok, .halt = s_gate.halt, .rx_frames = st.rx_frames, .replies = s_diag.replies,
             .tx_sent = s_gate.sent, .rx_errors = st.rx_errors, .tx_errors = st.tx_errors,
         };
@@ -139,9 +143,9 @@ static void diag_task(void *arg)
 
         if (now - last_log >= LOG_MS) {
             last_log = now;
-            ESP_LOGI(TAG, "%s | rx %lu (dropped %lu, missed %lu) | replies %lu | tx %lu refused %lu | "
+            ESP_LOGI(TAG, "%s, DSG %s | rx %lu (dropped %lu, missed %lu) | replies %lu | tx %lu refused %lu | "
                           "TEC %lu REC %lu bus errors %lu",
-                     jd_link_name(link), (unsigned long)st.rx_frames, (unsigned long)st.rx_dropped,
+                     jd_link_name(link), jd_link_name(dsg_link), (unsigned long)st.rx_frames, (unsigned long)st.rx_dropped,
                      (unsigned long)st.rx_missed, (unsigned long)s_diag.replies, (unsigned long)s_gate.sent,
                      (unsigned long)(s_gate.refused_guard + s_gate.refused_halted + s_gate.hw_failed),
                      (unsigned long)st.tx_errors, (unsigned long)st.rx_errors, (unsigned long)st.bus_errors);
@@ -163,6 +167,10 @@ void app_main(void)
     s_rxq = xQueueCreate(64, sizeof(jd_frame_t));
     jd_txgate_init(&s_gate, tx, can_hw_send, NULL);
     jd_diag_init(&s_diag, MODE, &s_gate, now_ms());
+#if CONFIG_JD_DSG_ENABLE
+    jd_diag_enable_dsg(&s_diag, now_ms());
+    ESP_LOGW(TAG, "DSG: polled on its own channel (gear, lever, clutch oil temperature)");
+#endif
 
     ui_start();
     esp_err_t e = can_start(tx, s_rxq);

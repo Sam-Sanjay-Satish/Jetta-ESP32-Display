@@ -21,6 +21,7 @@ jd_value_t jd_kwp_decode(uint8_t formula, uint8_t a, uint8_t b)
     case 0x01: return val(2 * A * B, 1, JD_UNIT_RPM);                       // 0.2*a*b
     case 0x05: return val(A * (B - 100), 1, JD_UNIT_C);                     // a*(b-100)*0.1
     case 0x07: return val(A * B, 2, JD_UNIT_KMH);                           // 0.01*a*b
+    case 0x1A: return val(B - A, 0, JD_UNIT_C);                              // b-a (DSG 019; UNCONFIRMED vs VCDS)
     case 0x14: return val(div_round(A * (B - 128) * 100, 128), 2, JD_UNIT_PCT); // a*(b-128)/128
     case 0x21: return A ? val(div_round(1000 * B, A), 1, JD_UNIT_PCT) : NO_VALUE; // 100*b/a
     case 0x27: return val(div_round(A * B * 100, 255), 2, JD_UNIT_MG_STR);  // a*b/255
@@ -29,6 +30,15 @@ jd_value_t jd_kwp_decode(uint8_t formula, uint8_t a, uint8_t b)
     case 0x64: return val(A * B, 1, JD_UNIT_BAR);                           // a*b/10
     default:   return NO_VALUE;                                             // incl. 25 00 00 (blank)
     }
+}
+
+bool jd_kwp_text(uint8_t formula, uint8_t a, uint8_t b, char out[3])
+{
+    if (formula != 0x11 || a < 0x20 || a > 0x7E || b < 0x20 || b > 0x7E) return false;
+    out[0] = (char)a;
+    out[1] = (char)b;
+    out[2] = 0;
+    return true;
 }
 
 bool jd_kwp_parse_group(const uint8_t *msg, size_t len, uint8_t group, jd_value_t out[JD_KWP_FIELDS])

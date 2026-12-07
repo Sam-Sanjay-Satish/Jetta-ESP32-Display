@@ -13,18 +13,18 @@ static page_t    s_page;
 
 // ---------------------------------------------------------------- diagnostics page
 
-enum { ROW_LINK, ROW_MODE, ROW_RX, ROW_REP, ROW_TX, ROW_ERR, ROW_COUNT };
+enum { ROW_LINK, ROW_DSG, ROW_MODE, ROW_RX, ROW_REP, ROW_TX, ROW_ERR, ROW_COUNT };
 static const char *const ROW_NAMES[ROW_COUNT] = {
-    "Link", "Mode", "Frames received", "ECU replies", "Frames sent", "Errors (rx / tx)",
+    "Engine", "DSG", "Mode", "Frames received", "Replies", "Frames sent", "Errors (rx / tx)",
 };
 
-#define ROW_Y0 38
-#define ROW_H  27
+#define ROW_Y0 34
+#define ROW_H  23
 #define VAL_X  140
 
 static lv_obj_t *d_val[ROW_COUNT], *d_note;
 static char      d_text[ROW_COUNT][32], d_note_text[48];
-static uint16_t  d_link_color, d_note_color; // last colours set (setting one redraws the label)
+static uint16_t  d_link_color, d_dsg_color, d_note_color; // last colours set (setting one redraws the label)
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, lv_color_t color, int x, int y, const char *text)
 {
@@ -77,6 +77,15 @@ static void refresh_diag(const ui_snapshot_t *s)
     char buf[32];
     set_color(d_val[ROW_LINK], &d_link_color, link_color(s->link));
     set_text(d_val[ROW_LINK], d_text[ROW_LINK], sizeof d_text[0], jd_link_name(s->link));
+    // The DSG's own channel. Not polled (passive / OBD mode / switched off): its values only come
+    // from overhearing VCDS.
+    bool polled = s->mode == JD_MODE_TP20 && s->tx_enabled && s->dsg_link != JD_LINK_LISTEN;
+    const char *dsg = !polled                       ? "not polled"
+                    : s->dsg_link == JD_LINK_OK     ? "OK"
+                    : s->dsg_link == JD_LINK_NO_ECU ? "NO REPLY"
+                                                    : jd_link_name(s->dsg_link);
+    set_color(d_val[ROW_DSG], &d_dsg_color, polled ? link_color(s->dsg_link) : COL_DIM);
+    set_text(d_val[ROW_DSG], d_text[ROW_DSG], sizeof d_text[0], dsg);
     snprintf(buf, sizeof buf, "%s, tx %s",
              s->mode == JD_MODE_OBD ? "OBD" : s->mode == JD_MODE_TP20 ? "TP2.0" : "PASSIVE",
              s->tx_enabled ? "on" : "off");

@@ -5,10 +5,12 @@
 static const jd_thresholds_t THRESHOLDS[JD_SIG_COUNT] = {
     [JD_SIG_EGT]     = { JD_EGT_WARN_C, JD_EGT_CRIT_C, JD_LEVEL_HYST_C },
     [JD_SIG_COOLANT] = { JD_COOLANT_WARN_C, JD_COOLANT_CRIT_C, JD_LEVEL_HYST_C },
-    [JD_SIG_OIL]     = { JD_OIL_WARN_C, JD_OIL_CRIT_C, JD_LEVEL_HYST_C },
     [JD_SIG_RPM]     = { 0, 0, 0 },
     [JD_SIG_BOOST_SPEC] = { 0, 0, 0 },
     [JD_SIG_BOOST_ACT]  = { 0, 0, 0 },
+    [JD_SIG_DSG_TEMP]   = { JD_DSG_WARN_C, JD_DSG_CRIT_C, JD_LEVEL_HYST_C },
+    [JD_SIG_GEAR]       = { 0, 0, 0 },
+    [JD_SIG_SELECTOR]   = { 0, 0, 0 },
 };
 
 const jd_thresholds_t *jd_view_thresholds(jd_signal_t sig)
@@ -42,6 +44,24 @@ bool jd_view_number(const jd_store_t *s, jd_signal_t sig, uint32_t now, int32_t 
     if (sig == JD_SIG_BOOST_SPEC || sig == JD_SIG_BOOST_ACT) whole -= JD_BOOST_ATMOS_MBAR;
     *out = whole;
     return true;
+}
+
+void jd_view_gear(const jd_store_t *s, uint32_t now, char out[4])
+{
+    const jd_reading_t *sel = jd_store_get(s, JD_SIG_SELECTOR, now);
+    const jd_reading_t *gear = jd_store_get(s, JD_SIG_GEAR, now);
+    char lever = sel ? (char)(sel->value.value & 0xFF) : 0;    // " P" -> 'P'
+    bool plain = sel && ((sel->value.value >> 8) & 0xFF) == ' '; // P R N D S (not TT, PL, MI, ...)
+
+    if (plain && (lever == 'P' || lever == 'R' || lever == 'N')) { out[0] = lever; out[1] = 0; return; }
+    if (gear && gear->value.value >= 1 && gear->value.value <= 6) {
+        out[0] = (char)('0' + gear->value.value);
+        out[1] = 0;
+        return;
+    }
+    if (!sel) { strcpy(out, gear ? "-" : "--"); return; }
+    out[0] = plain && (lever == 'D' || lever == 'S') ? lever : '-';
+    out[1] = 0;
 }
 
 void jd_view_init(jd_view_t *v) { memset(v, 0, sizeof *v); }

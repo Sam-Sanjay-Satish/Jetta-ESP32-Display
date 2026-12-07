@@ -21,8 +21,8 @@ typedef struct {
 #define JD_EGT_CRIT_C      850
 #define JD_COOLANT_WARN_C  110
 #define JD_COOLANT_CRIT_C  118
-#define JD_OIL_WARN_C      130
-#define JD_OIL_CRIT_C      140
+#define JD_DSG_WARN_C      120  // DSG clutch oil; PLACEHOLDERS (chosen by Claude 2026-12-07)
+#define JD_DSG_CRIT_C      135
 #define JD_LEVEL_HYST_C    10
 
 // Boost is shown as gauge pressure (Sam, 2026-11-19): absolute - standard atmosphere.
@@ -47,6 +47,10 @@ int32_t jd_value_whole(const jd_value_t *v);
 // The number shown for a signal, in whole display units (boost: gauge mbar).
 // False if there is no fresh reading.
 bool jd_view_number(const jd_store_t *s, jd_signal_t sig, uint32_t now, int32_t *out);
+
+// The gear box text: "P" "R" "N" from the lever; else the gear "1"-"6" when moving in gear;
+// else the lever ("D", "S", "-" in tiptronic); "--" if the DSG has said nothing fresh.
+void jd_view_gear(const jd_store_t *s, uint32_t now, char out[4]);
 
 void jd_view_init(jd_view_t *v);
 void jd_view_gauge(jd_view_t *v, const jd_store_t *s, jd_signal_t sig, uint32_t now, jd_gauge_view_t *out);

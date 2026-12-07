@@ -8,14 +8,15 @@
 // Warnings (CAN ERROR, TX HALTED) appear as a red banner over the top edge, only when needed.
 #define WARN_H     20
 
-// Two outlined boxes: on top temperatures | boost (one box, split by a vertical line),
-// EGT along the bottom.
+// Two outlined boxes, each split by a vertical line: on top temperatures | boost,
+// along the bottom EGT | gear.
 #define MARGIN     4    // screen edge to box
 #define GAP        8    // between boxes
 #define TOP_BOX_Y  MARGIN
 #define TOP_BOX_H  (EGT_Y - GAP - TOP_BOX_Y)
 
-// Temperatures box: oil and coolant as vertical bars, titles underneath.
+// Temperatures box: DSG clutch oil and coolant as vertical bars, titles underneath.
+// (The engine has no oil temperature sensor: the DSG bar took the oil bar's place, 2026-12-07.)
 #define TEMP_X     MARGIN
 #define TEMP_W     150
 #define BAR_W      54
@@ -25,8 +26,8 @@
 #define TITLE_W    76   // wider than the bar so "COOL (°C)" never wraps
 
 // Bar ranges in degrees C. The bottom is "cold engine", the top is past the critical level.
-#define OIL_MIN     40
-#define OIL_MAX     150
+#define DSG_MIN     40
+#define DSG_MAX     150
 #define COOL_MIN    40
 #define COOL_MAX    130
 #define COLD_BELOW_C 60  // display only: bar is blue until the engine is warm
@@ -42,15 +43,18 @@
 #define GRAPH_H     (BOX_H - GRAPH_Y - BOX_PAD)
 #define GRAPH_POINTS 80   // one per UI refresh (200 ms) = the last 16 s
 
-// EGT before turbo: title, number with its unit, horizontal bar with a line at 800.
+// Bottom box: EGT before turbo (title, number with its unit, horizontal bar with a line at
+// 800) | gear (from the DSG: 1-6, or P R N / D S when the gear isn't known).
 #define EGT_X       MARGIN
 #define EGT_Y       192
 #define EGT_W       (GAUGES_W - 2 * MARGIN)
 #define EGT_H       (GAUGES_H - MARGIN - EGT_Y)
+#define GEAR_W      86                       // right end of the bottom box
+#define GEAR_SPLIT  (EGT_W - GEAR_W)         // x of the line, inside the box
 #define EGT_VAL_X   40                       // inside the box: number right-aligned in EGT_VAL_W
 #define EGT_VAL_W   56
 #define EGT_BAR_X   128
-#define EGT_BAR_W   (EGT_W - EGT_BAR_X - 10)
+#define EGT_BAR_W   (GEAR_SPLIT - EGT_BAR_X - 10)
 #define EGT_BAR_H   16
 #define EGT_MIN     100
 #define EGT_MAX     900
@@ -87,10 +91,12 @@ typedef struct {
     char        text[12];
 } num_t;
 
-static bar_gauge_t g_oil = { .sig = JD_SIG_OIL, .min = OIL_MIN, .max = OIL_MAX };
+static bar_gauge_t g_dsg = { .sig = JD_SIG_DSG_TEMP, .min = DSG_MIN, .max = DSG_MAX };
 static bar_gauge_t g_cool = { .sig = JD_SIG_COOLANT, .min = COOL_MIN, .max = COOL_MAX };
 static bar_gauge_t g_egt = { .sig = JD_SIG_EGT, .min = EGT_MIN, .max = EGT_MAX };
 static num_t       n_act = { .sig = JD_SIG_BOOST_ACT }, n_spec = { .sig = JD_SIG_BOOST_SPEC };
+static lv_obj_t   *l_gear;
+static char        gear_text[4];
 static lv_obj_t   *s_chart;
 static lv_chart_series_t *s_ser_spec, *s_ser_act;
 static lv_obj_t   *l_status;  // warning banner: hidden when all is well
@@ -206,6 +212,20 @@ static void build_egt(lv_obj_t *scr)
     lv_obj_set_size(m, 2, EGT_BAR_H + 8);
     lv_obj_set_style_bg_color(m, COL_WARN, 0);
     lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+
+    // Gear, right of a line like the one in the top box.
+    lv_obj_t *split = lv_obj_create(box);
+    lv_obj_remove_style_all(split);
+    lv_obj_set_pos(split, GEAR_SPLIT, 0);
+    lv_obj_set_size(split, 1, EGT_H);
+    lv_obj_set_style_bg_color(split, COL_BOX, 0);
+    lv_obj_set_style_bg_opa(split, LV_OPA_COVER, 0);
+    lv_obj_t *gt = label(box, &lv_font_montserrat_14, lv_color_white(), 0, 0, "GEAR");
+    lv_obj_align(gt, LV_ALIGN_LEFT_MID, GEAR_SPLIT + 7, 0);
+    l_gear = label(box, &lv_font_montserrat_28, COL_DIM, 0, 0, "--");
+    lv_obj_set_width(l_gear, 28);
+    lv_obj_set_style_text_align(l_gear, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(l_gear, LV_ALIGN_RIGHT_MID, -6, 0);
 }
 
 static void build_boost(lv_obj_t *scr)
@@ -257,7 +277,7 @@ void gauges_build(lv_obj_t *scr)
     lv_obj_set_size(split, 1, TOP_BOX_H);
     lv_obj_set_style_bg_color(split, COL_BOX, 0);
     lv_obj_set_style_bg_opa(split, LV_OPA_COVER, 0);
-    build_bar(scr, &g_oil, TEMP_X + 36, "OIL (\xC2\xB0" "C)");
+    build_bar(scr, &g_dsg, TEMP_X + 36, "DSG (\xC2\xB0" "C)");
     build_bar(scr, &g_cool, TEMP_X + TEMP_W - 38, "COOL (\xC2\xB0" "C)");
     build_boost(scr);
     build_egt(scr);
@@ -328,7 +348,13 @@ static lv_coord_t refresh_num(num_t *n, const jd_store_t *st, uint32_t now)
 
 void gauges_refresh(const ui_snapshot_t *s, uint32_t now)
 {
-    refresh_bar(&g_oil, &s->store, now);
+    refresh_bar(&g_dsg, &s->store, now);
+    char gear[4];
+    jd_view_gear(&s->store, now, gear);
+    bool had = gear_text[0] && strcmp(gear_text, "--") != 0;
+    set_text(l_gear, gear_text, sizeof gear_text, gear);
+    bool has = strcmp(gear, "--") != 0;
+    if (has != had) lv_obj_set_style_text_color(l_gear, has ? lv_color_white() : COL_DIM, 0);
     refresh_bar(&g_cool, &s->store, now);
     refresh_bar(&g_egt, &s->store, now);
     lv_coord_t act = refresh_num(&n_act, &s->store, now);

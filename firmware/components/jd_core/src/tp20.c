@@ -18,8 +18,6 @@
 #define ACK_READY          0xB
 #define LENGTH_FLAG        0x8000 // set on 7F xx 78 messages; masked
 
-static const uint8_t SETUP[7]  = { JD_TP20_ENGINE_ADDR, OP_SETUP_REQUEST, 0x00, 0x10,
-                                   JD_TP20_RX_ID & 0xFF, (JD_TP20_RX_ID >> 8) & 0x07, 0x01 };
 static const uint8_t TIMING[5] = { 0x0F, 0x8A, 0xFF, 0x32, 0xFF }; // block size 15, T1 100 ms, T3 5 ms
 
 // ---------------------------------------------------------------- helpers
@@ -44,13 +42,13 @@ static bool send(jd_tp20_t *t, uint16_t id, const uint8_t *d, uint8_t len, uint3
     return ok;
 }
 
-static bool send1(jd_tp20_t *t, uint8_t b, uint32_t now) { return send(t, JD_TP20_TX_ID, &b, 1, now); }
+static bool send1(jd_tp20_t *t, uint8_t b, uint32_t now) { return send(t, t->tx_id, &b, 1, now); }
 
 static bool send_timing(jd_tp20_t *t, uint8_t op, uint32_t now)
 {
     uint8_t d[6] = { op };
     memcpy(&d[1], TIMING, sizeof TIMING);
-    return send(t, JD_TP20_TX_ID, d, 6, now);
+    return send(t, t->tx_id, d, 6, now);
 }
 
 static void fail_request(jd_tp20_t *t, jd_err_t err)
@@ -80,15 +78,31 @@ void jd_tp20_init(jd_tp20_t *t, jd_tx_fn tx, void *tx_ctx)
     memset(t, 0, sizeof *t);
     t->tx = tx;
     t->tx_ctx = tx_ctx;
+    t->addr = JD_TP20_ENGINE_ADDR;
+    t->tx_id = JD_TP20_TX_ID;
+    t->rx_id = JD_TP20_RX_ID;
     t->err = JD_ERR_CLOSED;
+}
+
+void jd_tp20_set_target(jd_tp20_t *t, uint8_t addr, uint16_t tx_id, uint16_t rx_id)
+{
+    if (t->state != JD_TP20_CLOSED) return;
+    t->addr = addr;
+    t->tx_id = tx_id;
+    t->rx_id = rx_id;
 }
 
 jd_err_t jd_tp20_open(jd_tp20_t *t, uint32_t now)
 {
     jd_tx_fn tx = t->tx;
     void *ctx = t->tx_ctx;
+    uint8_t addr = t->addr;
+    uint16_t tx_id = t->tx_id, rx_id = t->rx_id;
     jd_tp20_init(t, tx, ctx);
-    if (!send(t, JD_TP20_SETUP_ID, SETUP, sizeof SETUP, now)) {
+    jd_tp20_set_target(t, addr, tx_id, rx_id);
+    // [addr] C0, module's receive ID left to it (00 10 = not set), ours, protocol 01 (KWP).
+    const uint8_t setup[7] = { addr, OP_SETUP_REQUEST, 0x00, 0x10, rx_id & 0xFF, (rx_id >> 8) & 0x07, 0x01 };
+    if (!send(t, JD_TP20_SETUP_ID, setup, sizeof setup, now)) {
         t->err = JD_ERR_TX_REFUSED;
         return JD_ERR_TX_REFUSED;
     }
@@ -118,7 +132,7 @@ static void on_setup_reply(jd_tp20_t *t, const jd_frame_t *f, uint32_t now)
     }
     int rx = jd_tp20_decode_id(f->data[2], f->data[3]);
     int tx = jd_tp20_decode_id(f->data[4], f->data[5]);
-    if (rx != JD_TP20_RX_ID || tx != JD_TP20_TX_ID) {
+    if (rx != t->rx_id || tx != t->tx_id) {
         // Never transmit on an ID the allowlist doesn't name.
         fail_channel(t, JD_ERR_PROTOCOL, false, now);
         return;
@@ -156,7 +170,7 @@ static void try_send_request(jd_tp20_t *t, uint32_t now)
     if (!jd_time_reached(now, t->last_tx + JD_TP20_REQUEST_GAP)) return;
     uint8_t d[3 + JD_TP20_MAX_REQUEST] = { (uint8_t)((DATA_LAST_ACK << 4) | t->tx_seq), 0x00, t->req_len };
     memcpy(&d[3], t->req, t->req_len);
-    if (!send(t, JD_TP20_TX_ID, d, (uint8_t)(3 + t->req_len), now)) {
+    if (!send(t, t->tx_id, d, (uint8_t)(3 + t->req_len), now)) {
         fail_channel(t, JD_ERR_TX_REFUSED, false, now);
         return;
     }
@@ -268,10 +282,10 @@ static void on_data(jd_tp20_t *t, const jd_frame_t *f, uint8_t op, uint8_t seq, 
 void jd_tp20_on_frame(jd_tp20_t *t, const jd_frame_t *f, uint32_t now)
 {
     if (t->state == JD_TP20_SETUP) {
-        if (f->id == JD_TP20_SETUP_ID + JD_TP20_ENGINE_ADDR) on_setup_reply(t, f, now);
+        if (f->id == JD_TP20_SETUP_ID + t->addr) on_setup_reply(t, f, now);
         return;
     }
-    if (t->state == JD_TP20_CLOSED || f->id != JD_TP20_RX_ID || f->len == 0) return;
+    if (t->state == JD_TP20_CLOSED || f->id != t->rx_id || f->len == 0) return;
 
     uint8_t b0 = f->data[0];
     switch (b0) {

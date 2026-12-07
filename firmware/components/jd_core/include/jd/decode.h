@@ -29,6 +29,10 @@ typedef struct {
 // One triplet [formula a b]. Unknown formulas give valid = false (never guessed).
 jd_value_t jd_kwp_decode(uint8_t formula, uint8_t a, uint8_t b);
 
+// Formula 11: two ASCII characters (DSG group 002 lever position, " D", "TT").
+// False if it isn't formula 11 or a character isn't printable.
+bool jd_kwp_text(uint8_t formula, uint8_t a, uint8_t b, char out[3]);
+
 // Parses a `61 <group> [f a b]x8` reply into fields 1-4.
 // Returns false if it isn't a reply to that group or is too short.
 bool jd_kwp_parse_group(const uint8_t *msg, size_t len, uint8_t group, jd_value_t out[JD_KWP_FIELDS]);

@@ -17,7 +17,9 @@ static void test_tp20_setup_to_engine_only(void)
 {
     TEST_ASSERT_TRUE(allowed(0x200, "01 C0 00 10 00 03 01"));
     TEST_ASSERT_FALSE(allowed(0x200, "1F C0 00 10 00 03 01")); // gateway
-    TEST_ASSERT_FALSE(allowed(0x200, "02 C0 00 10 00 03 01")); // DSG
+    TEST_ASSERT_FALSE(allowed(0x200, "02 C0 00 10 00 03 01")); // DSG on 300: would mix with the engine
+    TEST_ASSERT_TRUE(allowed(0x200, "02 C0 00 10 01 03 01"));  // DSG answering on 301 (Sam 2026-12-07)
+    TEST_ASSERT_FALSE(allowed(0x200, "01 C0 00 10 01 03 01")); // engine stays on 300
     TEST_ASSERT_FALSE(allowed(0x200, "17 C0 00 10 00 03 01")); // cluster (rule 3)
 }
 
@@ -144,6 +146,38 @@ static void test_oversized_frame_refused(void)
     TEST_ASSERT_NULL(jd_guard_match(&f));
 }
 
+// ---- DSG (address 02, tester on 760), approved by Sam 2026-12-07 ----
+
+static void test_dsg_channel_and_groups(void)
+{
+    TEST_ASSERT_TRUE(allowed(0x760, "A0 0F 8A FF 32 FF"));
+    TEST_ASSERT_TRUE(allowed(0x760, "A1 0F 8A FF 32 FF"));
+    TEST_ASSERT_TRUE(allowed(0x760, "A3"));
+    TEST_ASSERT_TRUE(allowed(0x760, "A8"));
+    for (int n = 0; n < 16; n++) {
+        char hex[24];
+        snprintf(hex, sizeof hex, "B%X", n);
+        TEST_ASSERT_TRUE(allowed(0x760, hex));
+        snprintf(hex, sizeof hex, "1%X 00 02 10 89", n); TEST_ASSERT_TRUE(allowed(0x760, hex));
+        snprintf(hex, sizeof hex, "1%X 00 02 1A 9B", n); TEST_ASSERT_TRUE(allowed(0x760, hex));
+        snprintf(hex, sizeof hex, "1%X 00 02 21 02", n); TEST_ASSERT_TRUE(allowed(0x760, hex)); // lever
+        snprintf(hex, sizeof hex, "1%X 00 02 21 08", n); TEST_ASSERT_TRUE(allowed(0x760, hex)); // speeds (gear)
+        snprintf(hex, sizeof hex, "1%X 00 02 21 13", n); TEST_ASSERT_TRUE(allowed(0x760, hex)); // temperatures
+    }
+}
+
+static void test_dsg_nothing_else(void)
+{
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 02 21 63"));       // engine groups are the engine's
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 02 21 03"));
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 04 31 B8 00 00")); // VCDS's routine: never
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 02 1A 91"));
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 03 14 FF 00"));    // clear codes
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 02 10 85"));
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 05 12 00 04 04 01")); // freeze frames: engine only
+    TEST_ASSERT_FALSE(allowed(0x760, "10 00 04 18 02 FF 00"));    // DSG fault codes: not yet
+}
+
 // ---- Properties of the list itself ----
 
 static void test_every_fixed_bit_matters(void)
@@ -178,14 +212,14 @@ static void test_list_shape(void)
     TEST_ASSERT_TRUE(jd_allowlist_len > 0);
     for (size_t i = 0; i < jd_allowlist_len; i++) {
         const jd_allow_entry_t *e = &jd_allowlist[i];
-        // Rule 3: engine only (TP 2.0 setup 200, engine channel 740, OBD-II physical 7E0).
-        TEST_ASSERT_TRUE_MESSAGE(e->id == 0x200 || e->id == 0x740 || e->id == 0x7E0, e->name);
+        // Rule 3: engine (TP 2.0 setup 200, channel 740, OBD-II physical 7E0) and DSG (channel 760).
+        TEST_ASSERT_TRUE_MESSAGE(e->id == 0x200 || e->id == 0x740 || e->id == 0x760 || e->id == 0x7E0, e->name);
         TEST_ASSERT_TRUE(e->len >= 1 && e->len <= 8);
         for (int b = 0; b < e->len; b++) {
             // Only byte 0 of a TP 2.0 frame may have a free (sequence) nibble, and only the
             // DTC number of the freeze-frame request (12 00 04 [hi] [lo]) may be free bytes.
             bool freeze_dtc = e->id == 0x740 && e->len == 8 && e->data[3] == 0x12 && b >= 6;
-            if (b == 0 && e->id == 0x740) TEST_ASSERT_TRUE(e->mask[b] == 0xFF || e->mask[b] == 0xF0);
+            if (b == 0 && (e->id == 0x740 || e->id == 0x760)) TEST_ASSERT_TRUE(e->mask[b] == 0xFF || e->mask[b] == 0xF0);
             else if (freeze_dtc) TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x00, e->mask[b], e->name);
             else TEST_ASSERT_EQUAL_HEX8_MESSAGE(0xFF, e->mask[b], e->name);
             TEST_ASSERT_EQUAL_HEX8(e->data[b], e->data[b] & e->mask[b]);
@@ -208,6 +242,8 @@ int main(void)
     RUN_TEST(test_forbidden_services_refused);
     RUN_TEST(test_tp20_multi_packet_ops_refused);
     RUN_TEST(test_oversized_frame_refused);
+    RUN_TEST(test_dsg_channel_and_groups);
+    RUN_TEST(test_dsg_nothing_else);
     RUN_TEST(test_every_fixed_bit_matters);
     RUN_TEST(test_list_shape);
     return UNITY_END();

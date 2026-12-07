@@ -38,9 +38,9 @@ void demo_fill(jd_store_t *s, uint32_t now)
 
     // Temperatures: warm-up curve, then a hot spell between 110 s and 165 s.
     float cool = 22.0f + 68.0f * (1.0f - expf(-t / 22.0f)) + 24.0f * hump(t, 110.0f, 165.0f);
-    float oil = 22.0f + 78.0f * (1.0f - expf(-t / 40.0f)) + 42.0f * hump(t, 105.0f, 170.0f);
+    float dsg = 22.0f + 68.0f * (1.0f - expf(-t / 45.0f)) + 38.0f * hump(t, 105.0f, 170.0f); // past 120 when hot
     put(s, JD_SIG_COOLANT, cool + noise(0.2f), JD_UNIT_C, now);
-    put(s, JD_SIG_OIL, oil + noise(0.2f), JD_UNIT_C, now);
+    put(s, JD_SIG_DSG_TEMP, dsg + noise(0.2f), JD_UNIT_C, now);
 
     // Boost (mbar absolute, like the ECU; the screen subtracts the atmosphere): idle ~1010, a 3 s pull every 7 s to a target that varies.
     int pulse = (int)(t / 7.0f);
@@ -55,6 +55,13 @@ void demo_fill(jd_store_t *s, uint32_t now)
     put(s, JD_SIG_BOOST_SPEC, spec, JD_UNIT_MBAR, now);
     put(s, JD_SIG_BOOST_ACT, s_act + noise(12.0f), JD_UNIT_MBAR, now);
     put(s, JD_SIG_RPM, 820.0f + (spec - 1010.0f) * 1.4f + noise(8.0f), JD_UNIT_RPM, now);
+
+    // DSG: parked for the first 6 s, then D; each pull shifts 2 -> 3 -> 4, cruising in 5.
+    bool parked = t < 6.0f;
+    int gear = parked ? 0 : p < 1.0f ? 5 : p < 2.0f ? 2 : p < 3.0f ? 3 : p < 4.5f ? 4 : 5;
+    s->r[JD_SIG_SELECTOR] = (jd_reading_t){ .value = { .value = (' ' << 8) | (parked ? 'P' : 'D'), .valid = true },
+                                            .at = now, .seen = true };
+    s->r[JD_SIG_GEAR] = (jd_reading_t){ .value = { .value = gear, .valid = true }, .at = now, .seen = true };
 
     // EGT before turbo: ~180 C at idle, ~500 C on a pull, past 800 C in the hot spell.
     float egt_goal = 180.0f + 0.25f * (s_act - 1010.0f) + 320.0f * hump(t, 115.0f, 160.0f);

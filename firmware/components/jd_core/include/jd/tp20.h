@@ -1,4 +1,4 @@
-// VW TP 2.0 channel to the engine ECU (logical address 01), KWP2000 inside.
+// VW TP 2.0 channel to one module (engine 01 or DSG 02), KWP2000 inside.
 // Ported from macvagdiag's Tp20Channel.java, made non-blocking and allocation-free.
 //
 // Bytes, IDs and timing are from the 2026-11-13/18 captures and macvagdiag's real
@@ -11,8 +11,14 @@
 
 #define JD_TP20_SETUP_ID          0x200
 #define JD_TP20_ENGINE_ADDR       0x01
-#define JD_TP20_TX_ID             0x740 // the only tester ID the allowlist permits
+#define JD_TP20_TX_ID             0x740 // engine: the tester ID the allowlist permits
 #define JD_TP20_RX_ID             0x300 // what we ask the engine to send on
+// DSG (Sam approved 2026-12-07). It gave VCDS tester ID 760 (2026-11-13/12-07 captures).
+// VCDS asked it to answer on 300; we ask for 301 so both channels can be open at once.
+// UNVERIFIED: if the DSG insists on 300 the setup is refused (see on_setup_reply).
+#define JD_TP20_DSG_ADDR          0x02
+#define JD_TP20_DSG_TX_ID         0x760
+#define JD_TP20_DSG_RX_ID         0x301
 
 #define JD_TP20_MAX_MSG           128   // longest reply we accept (group reply = 26 bytes)
 #define JD_TP20_MAX_REQUEST       5     // fits in one packet
@@ -44,6 +50,8 @@ typedef enum {
 typedef struct {
     jd_tx_fn        tx;
     void           *tx_ctx;
+    uint8_t         addr;        // module's TP 2.0 logical address (engine 01, DSG 02)
+    uint16_t        tx_id, rx_id; // our sending ID (the module picks it, we check it) and receiving ID
     jd_tp20_state_t state;
     jd_err_t        err;         // why the channel last closed
     uint32_t        deadline;    // setup / timing / keep-alive reply
@@ -71,7 +79,10 @@ typedef struct {
     uint8_t  recent_len[16];
 } jd_tp20_t;
 
+// Starts as a channel to the engine (01, 740/300).
 void jd_tp20_init(jd_tp20_t *t, jd_tx_fn tx, void *tx_ctx);
+// Points the (closed) channel at another module, e.g. the DSG (02, 760/301). Kept across reopens.
+void jd_tp20_set_target(jd_tp20_t *t, uint8_t addr, uint16_t tx_id, uint16_t rx_id);
 // Starts channel setup. Poll jd_tp20_is_open() / t->state.
 jd_err_t jd_tp20_open(jd_tp20_t *t, uint32_t now);
 void jd_tp20_close(jd_tp20_t *t, uint32_t now);
