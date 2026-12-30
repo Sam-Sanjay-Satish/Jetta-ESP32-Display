@@ -125,6 +125,7 @@ static void diag_task(void *arg)
         }
         if (s_gate.halt != last_halt) {
             last_halt = s_gate.halt;
+            if (s_can_ok) can_hw_silence();
             ESP_LOGE(TAG, "TRANSMIT HALTED: %s (TEC %lu, REC %lu). Reboot to retry.", jd_halt_name(s_gate.halt),
                      (unsigned long)bus.tx_errors, (unsigned long)bus.rx_errors);
         }

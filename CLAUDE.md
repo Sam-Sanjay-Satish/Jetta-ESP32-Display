@@ -186,6 +186,14 @@ Goal: show the car's stored fault codes on the display right away (at start-up a
 5. **Fault code readout (major feature):** read stored DTCs from the engine and show code + description (see "Fault codes (DTC readout)").
 6. **Polish:** gauge pages, brightness, mount/enclosure (heat, sun), auto-sleep when the ECU stops replying.
 
+## Phase 3 attempt 2026-12-30 (unfinished)
+One Mac, no VCDS, before/after scans skipped (Sam's choice). ESP32 on `/dev/cu.usbmodem1101`, CANable `/dev/cu.usbmodem2087338D38451` (if the CANable has no `/dev/cu.*` port, replug it; `macvagdiag-tools` needs JDK 25 from `~/.gradle/jdks/eclipse_adoptium-25-aarch64-os_x.2/jdk-25.0.4.1+1/Contents/Home`).
+- **Step 1 (OBD) failed twice: the ESP32's first `7E0` frame got no ACK.** TEC went to exactly 128 (error passive) in 0.1 s and stayed there, so only ACK errors, no bit errors: the ESP32 reads its own frame back fine, but nothing on the bus acknowledges it. The CANable (listen-only) logged 0 frames in both runs (an unACKed frame is cut by an error frame, so that proves nothing).
+- **Receive path is fine:** with the ESP32 in PASSIVE, macvagdiag's `:transport:hardwareTest` passed and the ESP32 received its frames and the gateway's replies (`200`, `21F`, `32E`, `300`, 26 frames, 0 errors; `logs/2026-12-30-wiring-test-passive.log`). The gateway was awake minutes before the second attempt.
+- **Leading theory: a high-resistance contact** between the transceiver and the bus (receiving works, driving 60 Ω doesn't). **Next:** ignition off, ESP32 USB unplugged, measure the transceiver's CANH–CANL screw terminals with everything plugged into the OBD port: ~60 Ω = path good; much higher / changes on wiggling = bad contact. Then CANH→pin 6 and CANL→pin 14 each < 1 Ω. Only then retry step 1.
+- **Firmware bug found and fixed (uncommitted):** a halt only blocked new sends; the frame already in the TWAI controller was retransmitted by hardware forever (~400k bus errors in 2 min on the first attempt). Now `can_hw_silence()` (`can_twai.c`) calls `twai_stop()` on any halt: **verified on the car**, bus errors froze at 326 after ~0.1 s. Idea for later: single-shot transmit, so a missing ACK costs one frame per request.
+- Logs: `logs/2026-12-30-phase3-*.log`. Captures (0 frames): macvagdiag `local/captures/2026-12-30-phase3-esp32*.log`.
+
 ## Open questions
 1. Which socket on the board provides 3.3 V and GND for the CAN module, and what is the expansion socket's pin order? (Check the printed labels or a photo.)
 2. ~~Does the CJAA ECU support PIDs `5C` / `78`?~~ Answered 2026-11-18: `5C` no, `78` yes.

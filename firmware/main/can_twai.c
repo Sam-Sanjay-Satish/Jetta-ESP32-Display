@@ -51,6 +51,19 @@ bool can_hw_send(void *ctx, const jd_frame_t *f)
     return twai_transmit(&m, 0) == ESP_OK; // never block the diag task
 }
 
+// Called once a transmit halt is latched. Blocking new sends (the gate) is not enough:
+// a frame already in the controller is retransmitted by hardware until something ACKs
+// it, forever if nothing does (seen on the car 2026-12-30: one unACKed frame, ~400k bus
+// errors in 2 min). twai_stop() enters reset mode, which aborts that frame at once and
+// empties the TX queue. The controller then stays stopped (no RX either) until reboot.
+void can_hw_silence(void)
+{
+    if (!s_normal) return;
+    s_normal = false; // can_hw_send() refuses from now on
+    esp_err_t e = twai_stop();
+    ESP_LOGE(TAG, "CAN controller stopped after a transmit halt (%s); reboot to restart", esp_err_to_name(e));
+}
+
 void can_bus_status(jd_bus_status_t *out, can_stats_t *stats)
 {
     twai_status_info_t s;

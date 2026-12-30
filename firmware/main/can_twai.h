@@ -19,3 +19,5 @@ typedef struct {
 esp_err_t can_start(bool normal_mode, QueueHandle_t rx_queue);
 bool can_hw_send(void *ctx, const jd_frame_t *f);
 void can_bus_status(jd_bus_status_t *out, can_stats_t *stats);
+// After a transmit halt: abort any frame the controller is still retrying and stop it.
+void can_hw_silence(void);
