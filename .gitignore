@@ -1,6 +1,7 @@
 # ESP-IDF build output
 build/
 build-demo/
+build-p3-*/
 sdkconfig.old
 managed_components/
 

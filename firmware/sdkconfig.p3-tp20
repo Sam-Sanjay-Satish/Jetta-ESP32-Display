@@ -1,0 +1,5 @@
+# Phase 3, step 2: TP 2.0 to the engine only (groups 011 / 099 / 007). TRANSMITS.
+#   idf.py -B build-p3-tp20 -D SDKCONFIG=build-p3-tp20/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.p3-tp20" build flash
+CONFIG_JD_MODE_TP20=y
+CONFIG_JD_CAN_TX_ENABLE=y
+# CONFIG_JD_DSG_ENABLE is not set

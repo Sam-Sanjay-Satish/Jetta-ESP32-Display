@@ -1,0 +1,4 @@
+# Phase 3, step 1: OBD-II mode 01 on the engine's physical 7E0 (coolant, RPM, EGT PIDs). TRANSMITS.
+#   idf.py -B build-p3-obd -D SDKCONFIG=build-p3-obd/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.p3-obd" build flash
+CONFIG_JD_MODE_OBD=y
+CONFIG_JD_CAN_TX_ENABLE=y

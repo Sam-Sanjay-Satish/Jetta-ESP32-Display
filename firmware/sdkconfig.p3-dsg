@@ -1,0 +1,5 @@
+# Phase 3, step 3: TP 2.0 to the engine and the DSG (DSG groups 008 / 002 / 019 on reply ID 301). TRANSMITS.
+#   idf.py -B build-p3-dsg -D SDKCONFIG=build-p3-dsg/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.p3-dsg" build flash
+CONFIG_JD_MODE_TP20=y
+CONFIG_JD_CAN_TX_ENABLE=y
+CONFIG_JD_DSG_ENABLE=y
